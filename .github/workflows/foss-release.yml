@@ -1,0 +1,52 @@
+name: FOSS Release (unsigned)
+
+on:
+  push:
+    branches: ['ci/foss-release-2.0.12']
+
+permissions:
+  contents: read
+
+jobs:
+  assemble:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: source
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare Android SDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;25.2.9519653' 'cmake;3.22.1'
+      - name: Build release APKs for local signing
+        run: |
+          plugin=build-logic/convention/src/main/kotlin/ApplicationCommonConventionPlugin.kt
+          sed -i 's/signingConfig = signingConfigs.getByName("release")/signingConfig = null/' "$plugin"
+          grep -q 'signingConfig = null' "$plugin"
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 --console=plain \
+            :app:assembleArm64-v8aFossRelease :app:assembleArmeabi-v7aFossRelease \
+            :app:assembleX86_64FossRelease :app:assembleX86FossRelease
+      - name: Check outputs
+        run: |
+          mkdir -p "$RUNNER_TEMP/apks"
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            name="DataBackup-2.0.12-$abi-foss-release.apk"
+            apk=$(find app/build/outputs/apk -type f -name "$name" -print -quit)
+            cp "$apk" "$RUNNER_TEMP/apks/${name%.apk}-unsigned.apk"
+          done
+          cd "$RUNNER_TEMP/apks"
+          sha256sum *.apk | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DataBackup-2.0.12-FOSS-Release-unsigned
+          path: ${{ runner.temp }}/apks/
+          if-no-files-found: error
+          retention-days: 14
